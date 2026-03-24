@@ -3,19 +3,26 @@ set -euo pipefail
 
 CONTAINER="vault"
 ENV_FILE=".env"
+INIT_FILE=".vault-init.json"
+
+# Helper: get vault status JSON (vault status exits non-zero when sealed/uninitialized)
+vault_status() {
+  docker exec "$CONTAINER" vault status -format=json 2>&1 || true
+}
 
 echo "==> Waiting for Vault container to be ready..."
-until docker exec "$CONTAINER" vault status -format=json 2>/dev/null | grep -q '"initialized"'; do
-  sleep 1
+until vault_status | grep -q '"initialized"'; do
+  echo "  waiting..."
+  sleep 2
 done
 
 # Check if already initialized
-INITIALIZED=$(docker exec "$CONTAINER" vault status -format=json 2>/dev/null | grep '"initialized"' | awk '{print $2}' | tr -d ',')
+INITIALIZED=$(vault_status | grep '"initialized"' | awk '{print $2}' | tr -d ',')
 
 if [ "$INITIALIZED" = "true" ]; then
   echo "Vault is already initialized."
 
-  SEALED=$(docker exec "$CONTAINER" vault status -format=json 2>/dev/null | grep '"sealed"' | awk '{print $2}' | tr -d ',')
+  SEALED=$(vault_status | grep '"sealed"' | awk '{print $2}' | tr -d ',')
   if [ "$SEALED" = "true" ]; then
     echo "Vault is sealed. Unseal it manually with:"
     echo "  docker exec $CONTAINER vault operator unseal <key>"
@@ -25,13 +32,21 @@ if [ "$INITIALIZED" = "true" ]; then
   exit 0
 fi
 
-# Initialize Vault
+# Initialize Vault and save full output
 echo "==> Initializing Vault..."
-INIT_OUTPUT=$(docker exec "$CONTAINER" vault operator init -format=json)
+docker exec "$CONTAINER" vault operator init -format=json > "$INIT_FILE"
 
-# Extract keys and token
-ROOT_TOKEN=$(echo "$INIT_OUTPUT" | grep -o '"root_token": *"[^"]*"' | head -1 | cut -d'"' -f4)
-mapfile -t UNSEAL_KEYS < <(echo "$INIT_OUTPUT" | grep -o '"unseal_keys_b64": *\[[^]]*\]' | grep -o '"[A-Za-z0-9+/=]\{40,\}"' | tr -d '"')
+# Extract root token
+ROOT_TOKEN=$(grep '"root_token"' "$INIT_FILE" | sed 's/.*: *"//;s/".*//')
+
+# Extract unseal keys (each key is on its own line as "  \"<base64>\",")
+mapfile -t UNSEAL_KEYS < <(grep -A 100 '"unseal_keys_b64"' "$INIT_FILE" | grep -oP '"\K[A-Za-z0-9+/=]{20,}(?=")')
+
+if [ ${#UNSEAL_KEYS[@]} -eq 0 ]; then
+  echo "ERROR: Failed to extract unseal keys. Raw output saved in $INIT_FILE"
+  echo "Please unseal manually."
+  exit 1
+fi
 
 echo ""
 echo "Root Token: $ROOT_TOKEN"
@@ -74,6 +89,7 @@ docker exec -e VAULT_TOKEN="$ROOT_TOKEN" "$CONTAINER" vault secrets enable -path
 
 echo ""
 echo "==> Vault is ready!"
+echo "Init output saved to $INIT_FILE (contains unseal keys — keep secure)"
 echo ""
 echo "Restart nextjs and vault-manager to pick up the new token:"
 echo "  docker compose up -d nextjs vault-manager"

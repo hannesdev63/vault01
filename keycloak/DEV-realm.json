@@ -1,0 +1,63 @@
+{
+  "realm": "DEV",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "clients": [
+    {
+      "clientId": "caddy",
+      "name": "Caddy Reverse Proxy",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "caddy-client-secret",
+      "redirectUris": [
+        "https://vault.dev.local/oauth2/callback",
+        "https://test.dev.local/oauth2/callback"
+      ],
+      "webOrigins": [
+        "https://vault.dev.local",
+        "https://test.dev.local"
+      ],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "post.logout.redirect.uris": "https://vault.dev.local/*##https://test.dev.local/*"
+      },
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "offline_access",
+        "microprofile-jwt"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "testuser",
+      "email": "test@dev.local",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "testuser",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

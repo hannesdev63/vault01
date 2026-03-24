@@ -1,0 +1,53 @@
+{
+	local_certs
+}
+
+identity.dev.local {
+	reverse_proxy keycloak:8080
+}
+
+vault.dev.local {
+	# Auth sub-routes served by oauth2-proxy directly
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180
+	}
+
+	# All other routes: authenticate via oauth2-proxy, then proxy to vault-manager
+	handle {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+
+			@unauthorized status 401
+			handle_response @unauthorized {
+				redir * /oauth2/start?rd={scheme}://{host}{uri}
+			}
+		}
+		reverse_proxy vault-manager:3001
+	}
+}
+
+test.dev.local {
+	# Auth sub-routes served by oauth2-proxy directly
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180
+	}
+
+	# All other routes: authenticate via oauth2-proxy, then proxy to vault-manager
+	handle {
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups
+
+			@unauthorized status 401
+			handle_response @unauthorized {
+				redir * /oauth2/start?rd={scheme}://{host}{uri}
+			}
+		}
+		reverse_proxy nextjs:3000
+	}
+}

@@ -129,5 +129,7 @@ volumes:
 networks:
   frontend:
     driver: bridge
+    external: true
   backend:
     driver: bridge
+    external: true

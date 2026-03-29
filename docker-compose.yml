@@ -12,12 +12,10 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - keycloak
       - vault-manager
     networks:
       frontend:
         aliases:
-          - identity.dev.local
           - vault.dev.local
           - test.dev.local
 
@@ -26,61 +24,27 @@ services:
     container_name: oauth2-proxy
     restart: unless-stopped
     environment:
-      OAUTH2_PROXY_PROVIDER: keycloak-oidc
-      OAUTH2_PROXY_CLIENT_ID: caddy
-      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
-      OAUTH2_PROXY_OIDC_ISSUER_URL: https://identity.dev.local/realms/DEV
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://login.microsoftonline.com/${AZURE_TENANT_ID}/v2.0
+      OAUTH2_PROXY_CLIENT_ID: ${AZURE_CLIENT_ID}
+      OAUTH2_PROXY_CLIENT_SECRET: ${AZURE_CLIENT_SECRET}
       OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
       OAUTH2_PROXY_COOKIE_SECURE: "true"
       OAUTH2_PROXY_COOKIE_DOMAINS: ".dev.local"
-      OAUTH2_PROXY_WHITELIST_DOMAINS: ".dev.local"
+      OAUTH2_PROXY_WHITELIST_DOMAINS: ".dev.local,login.microsoftonline.com"
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"
       OAUTH2_PROXY_SCOPE: openid profile email
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
-      OAUTH2_PROXY_SSL_INSECURE_SKIP_VERIFY: "true" # trust Caddy's local CA certs
-      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: Keycloak
+      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: Microsoft
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_OIDC_EXTRA_AUDIENCES: ""
+      OAUTH2_PROXY_LOGIN_URL: "https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/authorize?prompt=login"
     depends_on:
-      - keycloak
       - caddy
     networks:
       - frontend
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: postgres
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks:
-      - backend
-
-  keycloak:
-    image: quay.io/keycloak/keycloak:latest
-    container_name: keycloak
-    command: start-dev --import-realm
-    environment:
-      KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
-      KC_DB_USERNAME: ${KC_DB_USERNAME}
-      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
-      KC_HOSTNAME_URL: https://identity.dev.local
-      KC_PROXY_HEADERS: xforwarded
-      KC_HTTP_ENABLED: "true"
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
-    volumes:
-      - ./keycloak/DEV-realm.json:/opt/keycloak/data/import/DEV-realm.json:ro
-    depends_on:
-      - postgres
-    networks:
-      - frontend
-      - backend
 
   vault:
     image: hashicorp/vault:latest
@@ -89,10 +53,11 @@ services:
       VAULT_ADDR: "http://127.0.0.1:8200"
     cap_add:
       - IPC_LOCK
-    entrypoint: ["/bin/sh", "-c", "chown -R vault:vault /vault/data && su-exec vault vault server -config=/vault/config/"]
+    entrypoint: ["/bin/sh", "-c", "chown -R vault:vault /vault/data && /vault/config/docker-entrypoint.sh"]
     volumes:
       - vault_data:/vault/data
       - ./vault/config.hcl:/vault/config/config.hcl:ro
+      - ./vault/docker-entrypoint.sh:/vault/config/docker-entrypoint.sh:ro
     networks:
       - backend
 
@@ -123,7 +88,6 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  postgres_data:
   vault_data:
 
 networks:

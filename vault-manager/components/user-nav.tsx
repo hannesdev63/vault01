@@ -29,7 +29,7 @@ export function UserNav() {
         <span>{data.email}</span>
       </div>
       <Button variant="ghost" size="sm" asChild>
-        <a href="/oauth2/sign_out?rd=https://identity.dev.local/realms/DEV/protocol/openid-connect/logout?client_id=caddy%26post_logout_redirect_uri=https://vault.dev.local/">
+        <a href="/oauth2/sign_out?rd=https%3A%2F%2Flogin.microsoftonline.com%2Fcommon%2Foauth2%2Fv2.0%2Flogout%3Fpost_logout_redirect_uri%3Dhttps%3A%2F%2Fvault.dev.local%2F">
           <LogOut className="h-4 w-4 mr-1" />
           Sign out
         </a>

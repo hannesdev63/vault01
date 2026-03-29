@@ -1,19 +1,17 @@
 # Vault Dev Stack
 
-A local development environment for HashiCorp Vault with two sample Next.js applications, Keycloak SSO, and Caddy as a reverse proxy with automatic HTTPS.
+A local development environment for HashiCorp Vault with two sample Next.js applications, Microsoft Entra ID SSO, and Caddy as a reverse proxy with automatic HTTPS.
 
 ## Architecture
 
 ```
 Browser
   │
-  ├─ https://vault.dev.local  ──▸ Caddy ──▸ oauth2-proxy ──▸ Keycloak (login)
+  ├─ https://vault.dev.local  ──▸ Caddy ──▸ oauth2-proxy ──▸ Entra ID (login)
   │                                  └──▸ vault-manager:3001 (secret management UI)
   │
-  ├─ https://test.dev.local   ──▸ Caddy ──▸ oauth2-proxy ──▸ Keycloak (login)
-  │                                  └──▸ nextjs-app:3000    (demo app)
-  │
-  └─ https://identity.dev.local ──▸ Caddy ──▸ keycloak:8080 (admin console)
+  └─ https://test.dev.local   ──▸ Caddy ──▸ oauth2-proxy ──▸ Entra ID (login)
+                                     └──▸ nextjs-app:3000    (demo app)
 ```
 
 ## Services
@@ -21,9 +19,7 @@ Browser
 | Service | Image | Description |
 |---------|-------|-------------|
 | **caddy** | `caddy:2-alpine` | Reverse proxy with automatic local TLS, handles routing for all `*.dev.local` domains |
-| **oauth2-proxy** | `quay.io/oauth2-proxy/oauth2-proxy` | Authenticates requests via Keycloak OIDC before forwarding to backend apps |
-| **keycloak** | `quay.io/keycloak/keycloak` | Identity provider (OIDC/OAuth2). Runs in dev mode with auto-imported DEV realm |
-| **postgres** | `postgres:16-alpine` | Database backend for Keycloak |
+| **oauth2-proxy** | `quay.io/oauth2-proxy/oauth2-proxy` | Authenticates requests via Microsoft Entra ID (OIDC) before forwarding to backend apps |
 | **vault** | `hashicorp/vault` | HashiCorp Vault with persistent file-based storage |
 | **nextjs-app** | Custom (`./nextjs-app`) | Minimal demo app — reads and displays a Vault secret via server-side rendering |
 | **vault-manager** | Custom (`./vault-manager`) | Full-featured Vault secrets management UI with CRUD operations |
@@ -32,8 +28,8 @@ Browser
 
 | Network | Driver | Purpose |
 |---------|--------|---------|
-| **frontend** | bridge | Connects Caddy, oauth2-proxy, Keycloak, and the two apps. Caddy has DNS aliases for `identity.dev.local`, `vault.dev.local`, and `test.dev.local`. |
-| **backend** | bridge | Connects Vault, Postgres, Keycloak, and the two apps. Keeps database and Vault traffic isolated from the public-facing proxy. |
+| **frontend** | bridge | Connects Caddy, oauth2-proxy, and the two apps. Caddy has DNS aliases for `vault.dev.local` and `test.dev.local`. |
+| **backend** | bridge | Connects Vault and the two apps. Keeps Vault traffic isolated from the public-facing proxy. |
 
 ## Ports
 
@@ -50,72 +46,46 @@ All other services communicate internally on the Docker networks. Vault listens 
 |--------|-------------|---------|
 | `caddy_data` | `/data` | Caddy TLS certificates and local CA |
 | `caddy_config` | `/config` | Caddy runtime configuration |
-| `postgres_data` | `/var/lib/postgresql/data` | Keycloak database |
 | `vault_data` | `/vault/data` | Persistent Vault secrets and metadata (file storage backend) |
 
 ## Caddy & Caddyfile
 
 Caddy serves as the single entrypoint for all traffic. The Caddyfile configures:
 
-- **`identity.dev.local`** — Direct reverse proxy to Keycloak (port 8080). No authentication layer.
 - **`vault.dev.local`** — Routes `/oauth2/*` to oauth2-proxy for login flows. All other requests pass through `forward_auth` (oauth2-proxy validates the session), then proxy to `vault-manager:3001`.
 - **`test.dev.local`** — Same auth pattern as above, proxying to `nextjs-app:3000`.
 
 Caddy uses `local_certs` (Caddy's built-in local CA) to auto-generate trusted TLS certificates for all `*.dev.local` domains.
 
-## Keycloak & Realm Provisioning
+## Microsoft Entra ID (Azure AD)
 
-Keycloak runs in **dev mode** (`start-dev`) and automatically imports a pre-configured realm on startup via `--import-realm`. The realm file (`keycloak/DEV-realm.json`) is bind-mounted into the container at `/opt/keycloak/data/import/`.
+oauth2-proxy authenticates users against Microsoft Entra ID via the standard OIDC protocol.
 
-**Admin console**: https://identity.dev.local — login with `admin` / `admin`.
+### App Registration
 
-### DEV Realm
+Create an app registration in the Azure portal:
 
-| Setting | Value |
-|---------|-------|
-| Realm name | `DEV` |
-| SSL required | `external` |
-| Registration | disabled |
-| Login with email | enabled |
-| Brute-force protection | enabled |
-| Password reset | enabled |
+1. Go to **Microsoft Entra ID** → **App registrations** → **New registration**.
+2. Set a name (e.g. `vault-dev-local`).
+3. Under **Redirect URIs**, add:
+   - `https://vault.dev.local/oauth2/callback`
+   - `https://test.dev.local/oauth2/callback`
+4. Under **Certificates & secrets**, create a new client secret and note its value.
+5. Under **API permissions**, ensure `openid`, `profile`, and `email` are granted.
 
-### Client: `caddy`
+Set the following environment variables (e.g. in `.env`):
 
-A confidential OIDC client used by oauth2-proxy to authenticate users against Keycloak.
-
-| Setting | Value |
-|---------|-------|
-| Client ID | `caddy` |
-| Client secret | `caddy-client-secret` |
-| Protocol | `openid-connect` |
-| Public client | `false` (confidential) |
-| Standard flow (authorization code) | enabled |
-| Direct access grants | disabled |
-| Redirect URIs | `https://vault.dev.local/oauth2/callback`, `https://test.dev.local/oauth2/callback` |
-| Web origins | `https://vault.dev.local`, `https://test.dev.local` |
-| Post-logout redirect URIs | `https://vault.dev.local/*`, `https://test.dev.local/*` |
-| Default scopes | `web-origins`, `acr`, `profile`, `roles`, `email` |
-
-### Pre-provisioned User
-
-| Field | Value |
-|-------|-------|
-| Username | `testuser` |
-| Password | `testuser` |
-| Email | `test@dev.local` |
-| Email verified | `true` |
-
-### How realm import works
-
-1. `keycloak/DEV-realm.json` is mounted read-only into the container at the import directory.
-2. Keycloak's `--import-realm` flag scans that directory on startup and creates any realms that don't already exist.
-3. If the `DEV` realm already exists in the Postgres database, the import is **skipped** (it does not overwrite). To re-import, delete the realm via the admin console or reset the database (`docker compose down -v`).
+| Variable | Value |
+|----------|-------|
+| `AZURE_TENANT_ID` | Your Entra ID tenant ID |
+| `AZURE_CLIENT_ID` | Application (client) ID from the app registration |
+| `AZURE_CLIENT_SECRET` | Client secret value |
+| `OAUTH2_PROXY_COOKIE_SECRET` | A random 32-byte base64-encoded string (generate with `openssl rand -base64 32`) |
 
 ### Authentication flow
 
 ```
-Browser ──▸ Caddy (forward_auth) ──▸ oauth2-proxy ──▸ Keycloak (OIDC)
+Browser ──▸ Caddy (forward_auth) ──▸ oauth2-proxy ──▸ Entra ID (OIDC)
                                           │
                                     validates session
                                           │
@@ -124,7 +94,7 @@ Browser ──▸ Caddy (forward_auth) ──▸ oauth2-proxy ──▸ Keycloak
                               Caddy proxies to backend app
 ```
 
-oauth2-proxy is configured as a Keycloak OIDC provider with issuer URL `https://identity.dev.local/realms/DEV`. On first access to a protected domain, the user is redirected to Keycloak's login page. After authentication, oauth2-proxy sets a session cookie scoped to `.dev.local`, so the user is authenticated across both `vault.dev.local` and `test.dev.local`.
+oauth2-proxy is configured as an OIDC provider with issuer URL `https://login.microsoftonline.com/<tenant-id>/v2.0`. On first access to a protected domain, the user is redirected to Microsoft's login page. After authentication, oauth2-proxy sets a session cookie scoped to `.dev.local`, so the user is authenticated across both `vault.dev.local` and `test.dev.local`.
 
 ## Vault
 
@@ -158,7 +128,7 @@ A minimal Next.js app demonstrating Vault integration. Fetches a secret from Vau
 - **Tech**: Next.js 14, React 18, Node 18
 - **Port**: 3000 (internal)
 - **Vault access**: Reads from KV v2 (`secret/data/`) using the `VAULT_TOKEN` env var
-- **Auth**: Protected by oauth2-proxy + Keycloak via Caddy
+- **Auth**: Protected by oauth2-proxy + Entra ID via Caddy
 
 ### vault-manager (vault.dev.local)
 
@@ -167,14 +137,14 @@ A full-featured web UI for managing Vault KV secrets. Supports listing, creating
 - **Tech**: Next.js 14, React 18, TypeScript, Tailwind CSS, Radix UI, React Query
 - **Port**: 3001 (internal)
 - **Vault access**: Full CRUD via KV v2 API (`secret/data/` and `secret/metadata/`)
-- **Auth**: Protected by oauth2-proxy + Keycloak via Caddy. Displays the logged-in user's email from auth headers.
+- **Auth**: Protected by oauth2-proxy + Entra ID via Caddy. Displays the logged-in user's email from auth headers.
 
 **Features**:
 - Secrets table with expandable preview (click eye icon to reveal values)
 - Create/edit dialogs with dynamic key-value pair inputs
 - Delete confirmation dialogs
 - Toast notifications on success/error
-- User nav with Keycloak sign-out
+- User nav with Microsoft sign-out
 
 ## Installation
 
@@ -188,7 +158,7 @@ A full-featured web UI for managing Vault KV secrets. Supports listing, creating
 Add the following to `/etc/hosts`:
 
 ```
-127.0.0.1  identity.dev.local vault.dev.local test.dev.local
+127.0.0.1  vault.dev.local test.dev.local
 ```
 
 ### 2. Start the stack
@@ -241,9 +211,8 @@ docker exec vault vault operator unseal <key-3>
 |-----|-------------|
 | https://vault.dev.local | Vault Manager UI (secret management) |
 | https://test.dev.local | Demo Next.js app (secret display) |
-| https://identity.dev.local | Keycloak admin console |
 
-**Keycloak admin login**: `admin` / `admin`
+Users will be redirected to Microsoft's login page on first access.
 
 ### Stopping and restarting
 

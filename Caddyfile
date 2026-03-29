@@ -2,10 +2,6 @@
 	local_certs
 }
 
-identity.dev.local {
-	reverse_proxy keycloak:8080
-}
-
 vault.dev.local {
 	# Auth sub-routes served by oauth2-proxy directly
 	handle /oauth2/* {

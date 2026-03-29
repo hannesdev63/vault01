@@ -40,10 +40,16 @@ export function SecretsTable() {
     queryKey: ["secrets"],
     queryFn: async (): Promise<string[]> => {
       const res = await fetch("/api/secrets");
-      if (!res.ok) throw new Error("Failed to load secrets");
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        if (json.sealed) throw new Error("VAULT_SEALED");
+        throw new Error(json.error || "Failed to load secrets");
+      }
       const json = await res.json();
       return json.keys ?? [];
     },
+    retry: (failureCount, error) =>
+      error.message !== "VAULT_SEALED" && failureCount < 3,
   });
 
   const deleteMutation = useMutation({
@@ -86,6 +92,17 @@ export function SecretsTable() {
   }
 
   if (error) {
+    if (error.message === "VAULT_SEALED") {
+      return (
+        <div className="py-8 text-center space-y-2">
+          <p className="text-destructive font-semibold text-lg">Vault is sealed</p>
+          <p className="text-muted-foreground">
+            The Vault server is currently sealed and cannot serve requests.
+            An administrator needs to unseal it before secrets can be accessed.
+          </p>
+        </div>
+      );
+    }
     return (
       <p className="text-destructive py-8 text-center">
         Error: {error.message}
